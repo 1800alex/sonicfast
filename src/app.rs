@@ -2954,10 +2954,13 @@ impl App {
         match page {
             Page::Home => {
                 // A failed answer may have left cached shelves showing.
-                let incomplete = self.home.recently_played.get().is_none()
-                    || self.home.top_artists.get().is_none()
-                    || self.home.top_tracks.get().is_none()
-                    || self.home.refresh_failed;
+                let incomplete = if self.subsonic {
+                    self.home.new_releases.get().is_none()
+                } else {
+                    self.home.recently_played.get().is_none()
+                        || self.home.top_artists.get().is_none()
+                        || self.home.top_tracks.get().is_none()
+                } || self.home.refresh_failed;
                 if incomplete {
                     self.load_home(true);
                 }
@@ -5161,11 +5164,7 @@ impl App {
         }
         match page {
             Page::Home => {
-                if self.subsonic {
-                    self.load_more(Page::Albums);
-                    return;
-                }
-                if self.network_reachable {
+                if self.subsonic || self.network_reachable {
                     // A refresh that failed behind cached shelves is read
                     // again on opening Home, without waiting ten minutes.
                     self.load_home(self.home.refresh_failed);
@@ -5337,6 +5336,15 @@ impl App {
         self.home.requested = true;
         self.home.loaded_at = Some(Instant::now());
         self.home.generation += 1;
+        if self.subsonic {
+            // The server Home: New albums, then their songs. Recently played
+            // comes from the plays recorded here, and playlists from the
+            // Library, so nothing else is asked for.
+            self.home.awaiting = 0;
+            self.home.refresh_failed = false;
+            self.load_new_releases();
+            return;
+        }
         // Recently played, top artists and top tracks. The shelf adds its
         // own pending answer; podcasts follow saved shows without a wait.
         self.home.awaiting = 3;
@@ -7108,7 +7116,7 @@ impl App {
                     self.home.new_releases_loading = false;
                     self.home_answered(changed);
                 }
-                if *self.page() == Page::NewReleases {
+                if self.subsonic || *self.page() == Page::NewReleases {
                     self.load_new_release_page(false);
                 }
             }
@@ -16136,6 +16144,31 @@ mod tests {
                 Vec::new(),
             )],
         }
+    }
+
+    /// The server Home reads the newest albums, then their songs for the
+    /// New songs shelf, and leaves the Spotify-only shelves unasked, so
+    /// none of them waits forever.
+    #[test]
+    fn the_server_home_reads_new_albums_then_their_songs() {
+        let mut app = listener_app();
+        app.subsonic = true;
+        app.load_home(false);
+        assert!(app.home.new_releases.is_loading());
+        assert!(matches!(app.home.top_artists, Loadable::NotLoaded));
+        assert!(matches!(app.home.made_for_you, Loadable::NotLoaded));
+        assert!(matches!(app.home.new_release_tracks, Loadable::NotLoaded));
+        app.handle_api(ApiResponse::NewReleases {
+            generation: app.home.new_releases_generation,
+            result: Ok(vec![crate::api::models::Album {
+                id: "a".into(),
+                uri: "sonicfast:album:a".into(),
+                ..Default::default()
+            }]),
+        });
+        assert!(app.home.new_release_tracks.is_loading());
+        assert_eq!(app.home.new_release_tracks_for, ["sonicfast:album:a"]);
+        assert_eq!(app.home.awaiting, 0, "the refresh settles");
     }
 
     /// Recommendations are seeded with the listener's top songs. An account

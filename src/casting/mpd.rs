@@ -484,6 +484,7 @@ mod tests {
             file_path: None,
             file_size: None,
             play_count: None,
+            genres: Vec::new(),
         }
     }
 

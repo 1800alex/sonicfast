@@ -108,3 +108,8 @@ snapcast-smoke-logs: ## Show recent manual Snapcast server/client logs.
 casting-test: ## Test AirPlay, Cast and MPD playback through isolated Docker audio receivers.
 	$(CARGO) build --locked --example casting_probe --example airplay_pair_probe --example snapcast_probe --example cast_check
 	$(PYTHON) integration/casting/test.py
+
+.PHONY: home-capture
+home-capture: ## Capture OpenSubsonic Home screens into .cache/home-review (needs LIBRESONIC_TEST_URL, Navidrome fixture, xvfb-run).
+	$(CARGO) build --locked --example subsonic_home
+	xvfb-run -a -s "-screen 0 1400x1000x24" target/debug/examples/subsonic_home

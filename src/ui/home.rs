@@ -14,7 +14,7 @@ use super::widgets::{self, TrackRow};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.subsonic {
-        super::library::show(app, ui, crate::model::Page::Albums);
+        server_home(app, ui);
         return;
     }
     let palette = app.palette;
@@ -62,6 +62,232 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.settings.home.recommendations.visible {
         recommendations(app, ui);
     }
+}
+
+/// The OpenSubsonic Home: mixes to start at once, then what was played
+/// here, the newest songs and albums, and the Library's playlists.
+fn server_home(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    ui.add_space(6.0);
+    let greeting = crate::util::greeting(app.locale);
+    theme::text(ui, greeting.as_ref(), theme::bold(30.0), palette.text);
+    ui.add_space(12.0);
+    mixes(app, ui);
+    ui.add_space(8.0);
+    server_recently_played(app, ui);
+    new_songs(app, ui);
+    new_releases(app, ui);
+    server_playlists(app, ui);
+}
+
+/// Random mix and one button per genre mix, each queueing a few hundred
+/// songs read from the server.
+fn mixes(app: &mut App, ui: &mut egui::Ui) {
+    use crate::subsonic::mixes::Spec;
+    let palette = app.palette;
+    let size = app.settings.mixes.clamped_size();
+    let mut play = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        if theme::pill_button(ui, &palette, "Random mix", true)
+            .on_hover_text(format!("Play {size} random songs from your library"))
+            .clicked()
+        {
+            play = Some(Spec::random(size));
+        }
+        let usable = app
+            .settings
+            .mixes
+            .genres
+            .iter()
+            .filter(|mix| !mix.name.trim().is_empty() && !mix.matches.is_empty());
+        for mix in usable {
+            if theme::pill_button(ui, &palette, &mix.name, false)
+                .on_hover_text(format!(
+                    "Play {size} random songs from genres matching {}",
+                    mix.matches.join(", ")
+                ))
+                .clicked()
+            {
+                play = Some(Spec::genre(mix, size));
+            }
+        }
+        if theme::soft_button(ui, &palette, Some(Icon::Settings), "Edit mixes", false).clicked() {
+            super::settings::search_for(ui.ctx(), "mix");
+            app.actions.push(Action::Open(Page::Settings));
+        }
+    });
+    if let Some(spec) = play {
+        app.actions.push(Action::PlayContext {
+            uri: spec.uri(),
+            offset_uri: None,
+            offset_index: None,
+        });
+    }
+}
+
+/// How many cards the server Home's song shelves show.
+const SONG_CARDS: usize = 20;
+/// How many of one album's songs the New songs shelf shows before moving on.
+const SONGS_PER_ALBUM: usize = 3;
+
+/// Songs played here from the connected server, newest first, each once.
+pub(crate) fn server_recent_songs(
+    plays: &[crate::api::models::PlayHistory],
+    server: Option<&str>,
+    limit: usize,
+) -> Vec<crate::api::models::Track> {
+    let mut seen = std::collections::HashSet::new();
+    plays
+        .iter()
+        .filter(|play| {
+            crate::subsonic::adapter::id(&play.track.uri)
+                .is_ok_and(|id| server == Some(id.server().as_str()))
+        })
+        .filter(|play| seen.insert(play.track.uri.clone()))
+        .take(limit)
+        .map(|play| play.track.clone())
+        .collect()
+}
+
+/// A few songs from each of the newest albums, in album order, so one big
+/// album does not fill the shelf.
+pub(crate) fn sample_new_songs(
+    tracks: &[crate::api::models::Track],
+    per_album: usize,
+    limit: usize,
+) -> Vec<crate::api::models::Track> {
+    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    tracks
+        .iter()
+        .filter(|track| {
+            let album = track.album.as_ref().map_or("", |album| album.id.as_str());
+            let count = counts.entry(album).or_default();
+            *count += 1;
+            *count <= per_album
+        })
+        .take(limit)
+        .cloned()
+        .collect()
+}
+
+fn server_recently_played(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let tracks = server_recent_songs(
+        app.plays.plays(),
+        app.server_form.active.as_deref(),
+        SONG_CARDS,
+    );
+    if tracks.is_empty() {
+        return;
+    }
+    widgets::shelf(
+        ui,
+        &palette,
+        "server-recent",
+        &gettext(app.locale, "Recently played"),
+        |ui| song_cards(app, ui, "home-server-recent-menu", &tracks),
+    );
+}
+
+/// Songs from the newest albums. The title opens the New releases page
+/// with all of them.
+fn new_songs(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let (tracks, loading, failure) = match &app.home.new_release_tracks {
+        Loadable::Loaded(tracks) => (
+            sample_new_songs(tracks, SONGS_PER_ALBUM, SONG_CARDS),
+            false,
+            None,
+        ),
+        Loadable::Loading => (Vec::new(), true, None),
+        Loadable::NotLoaded => (Vec::new(), app.home.new_releases_loading, None),
+        Loadable::Failed(error) => (Vec::new(), false, Some(error.clone())),
+    };
+    if tracks.is_empty() && !loading && failure.is_none() {
+        return;
+    }
+    let open = widgets::linked_shelf(ui, &palette, "new-songs", "New songs", |ui| {
+        if tracks.is_empty() && loading {
+            widgets::skeleton_cards(ui, &palette, app.locale, 7, false);
+        } else if let Some(message) = &failure {
+            widgets::error_row(ui, app, message, Some(Page::Home));
+        }
+        song_cards(app, ui, "home-new-songs-menu", &tracks);
+    });
+    if open {
+        app.actions.push(Action::Open(Page::NewReleases));
+    }
+}
+
+/// Plays every song on a shelf, starting with the one at `at` and coming
+/// round to those before it, so the whole shelf is queued.
+pub(crate) fn play_shelf(tracks: &[crate::api::models::Track], at: usize) -> Action {
+    let uris = tracks[at..]
+        .iter()
+        .chain(&tracks[..at])
+        .map(|track| track.uri.clone())
+        .collect();
+    Action::PlayUris { uris, index: 0 }
+}
+
+/// Song cards that open the song's album. Play queues the whole shelf,
+/// starting with that song.
+fn song_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, tracks: &[crate::api::models::Track]) {
+    let palette = app.palette;
+    for (at, track) in tracks.iter().enumerate() {
+        let album = track.album.as_ref().filter(|album| !album.id.is_empty());
+        let playing_here =
+            app.now_playing().is_some_and(|now| now.uri == track.uri) && app.believed_playing();
+        let card_art = app.art_px(widgets::CARD_ART);
+        let card = widgets::card(
+            ui,
+            app,
+            track.image(card_art),
+            &track.name,
+            &track.artist_names(),
+            widgets::CardCover::square(playing_here),
+        );
+        if card.play {
+            if playing_here {
+                app.actions.push(Action::TogglePlay);
+            } else {
+                app.actions.push(play_shelf(tracks, at));
+            }
+        }
+        if card.clicked
+            && let Some(album) = album
+        {
+            app.actions
+                .push(Action::Open(Page::Album(album.id.clone())));
+        }
+        egui::Popup::context_menu(&card.response)
+            .id(ui.make_persistent_id((menu, &track.uri)))
+            .frame(widgets::menu_frame(&palette))
+            .show(|ui| {
+                widgets::item_menu(ui, app, &PlayableItem::Track(track.clone()), None, None);
+            });
+    }
+}
+
+fn server_playlists(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let Some(playlists) = app
+        .library
+        .playlists
+        .get()
+        .filter(|playlists| !playlists.is_empty())
+        .cloned()
+    else {
+        return;
+    };
+    widgets::shelf(
+        ui,
+        &palette,
+        "server-playlists",
+        &gettext(app.locale, "Playlists"),
+        |ui| playlist_cards(app, ui, "home-playlists-menu", &playlists),
+    );
 }
 
 struct Tile {
@@ -389,24 +615,23 @@ fn new_releases(app: &mut App, ui: &mut egui::Ui) {
     if albums.is_empty() && !loading && failure.is_none() {
         return;
     }
-    let open = widgets::linked_shelf(
-        ui,
-        &palette,
-        "new-releases",
-        &gettext(app.locale, "New releases"),
-        |ui| {
-            if albums.is_empty() && loading {
-                widgets::loading_row(ui, &palette, app.locale);
-            } else if albums.is_empty()
-                && let Some(message) = &failure
-            {
-                widgets::error_row(ui, app, message, Some(Page::Home));
-            }
-            for album in &albums {
-                release_card(app, ui, album);
-            }
-        },
-    );
+    let title = if app.subsonic {
+        "New albums".into()
+    } else {
+        gettext(app.locale, "New releases")
+    };
+    let open = widgets::linked_shelf(ui, &palette, "new-releases", &title, |ui| {
+        if albums.is_empty() && loading {
+            widgets::loading_row(ui, &palette, app.locale);
+        } else if albums.is_empty()
+            && let Some(message) = &failure
+        {
+            widgets::error_row(ui, app, message, Some(Page::Home));
+        }
+        for album in &albums {
+            release_card(app, ui, album);
+        }
+    });
     if open {
         app.actions.push(Action::Open(Page::NewReleases));
     }
@@ -929,6 +1154,215 @@ fn recommendations(app: &mut App, ui: &mut egui::Ui) {
 mod tests {
     use super::*;
     use crate::api::models::ResumePoint;
+
+    fn server_track(server: &str, item: &str, album: &str) -> crate::api::models::Track {
+        let id = libresonic::MediaId::new(
+            libresonic::ServerId::new(server).unwrap(),
+            libresonic::MediaKind::Track,
+            item,
+        )
+        .unwrap();
+        crate::api::models::Track {
+            uri: crate::subsonic::adapter::uri(&id),
+            name: item.into(),
+            album: Some(Album {
+                id: album.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn played(track: crate::api::models::Track) -> crate::api::models::PlayHistory {
+        crate::api::models::PlayHistory {
+            track,
+            played_at: None,
+            context: None,
+        }
+    }
+
+    #[test]
+    fn server_recents_are_this_servers_songs_newest_first_each_once() {
+        let plays = [
+            played(server_track("home", "b", "x")),
+            played(server_track("other", "c", "x")),
+            played(server_track("home", "a", "x")),
+            played(server_track("home", "b", "x")),
+            played(crate::api::models::Track {
+                uri: "spotify:track:legacy".into(),
+                ..Default::default()
+            }),
+        ];
+        let names = |server, limit| -> Vec<String> {
+            server_recent_songs(&plays, server, limit)
+                .into_iter()
+                .map(|t| t.name)
+                .collect()
+        };
+        assert_eq!(names(Some("home"), 20), ["b", "a"]);
+        assert_eq!(names(Some("home"), 1), ["b"]);
+        assert_eq!(names(Some("other"), 20), ["c"]);
+        assert!(names(None, 20).is_empty(), "nothing shows while signed out");
+    }
+
+    #[test]
+    fn playing_a_song_card_queues_the_whole_shelf_from_that_song() {
+        let tracks: Vec<_> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|item| server_track("home", item, "x"))
+            .collect();
+        let uris = |at| -> Vec<String> {
+            let Action::PlayUris { uris, index } = play_shelf(&tracks, at) else {
+                panic!("not a song list");
+            };
+            assert_eq!(index, 0, "the clicked song plays first");
+            uris.iter()
+                .map(|uri| tracks.iter().find(|t| &t.uri == uri).unwrap().name.clone())
+                .collect()
+        };
+        assert_eq!(uris(0), ["a", "b", "c", "d"]);
+        assert_eq!(uris(2), ["c", "d", "a", "b"]);
+    }
+
+    #[test]
+    fn new_songs_take_a_few_from_each_album_in_album_order() {
+        let tracks: Vec<_> = [
+            ("a1", "A"),
+            ("a2", "A"),
+            ("a3", "A"),
+            ("a4", "A"),
+            ("b1", "B"),
+            ("c1", "C"),
+            ("c2", "C"),
+        ]
+        .iter()
+        .map(|(item, album)| server_track("home", item, album))
+        .collect();
+        let names = |per_album, limit| -> Vec<String> {
+            sample_new_songs(&tracks, per_album, limit)
+                .into_iter()
+                .map(|t| t.name)
+                .collect()
+        };
+        assert_eq!(names(2, 20), ["a1", "a2", "b1", "c1", "c2"]);
+        assert_eq!(names(3, 4), ["a1", "a2", "a3", "b1"]);
+    }
+
+    /// Runs Home twice headless and returns each accessible label with its
+    /// node, so a test can click a button by name.
+    fn render(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> Vec<(egui::accesskit::NodeId, String)> {
+        app.actions.clear();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 4000.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| super::show(app, ui),
+        );
+        output.textures_delta.clear();
+        output
+            .platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes
+            .into_iter()
+            .filter_map(|(id, node)| node.label().map(|l| (id, l.to_owned())))
+            .collect()
+    }
+
+    fn click(node: egui::accesskit::NodeId) -> Vec<egui::Event> {
+        use egui::accesskit::{Action as AccessibleAction, ActionRequest, TreeId};
+        vec![egui::Event::AccessKitActionRequest(ActionRequest {
+            target_tree: TreeId::ROOT,
+            target_node: node,
+            action: AccessibleAction::Click,
+            data: None,
+        })]
+    }
+
+    #[test]
+    fn server_home_buttons_play_random_and_genre_mixes() {
+        use crate::settings::GenreMix;
+        use crate::subsonic::mixes::Spec;
+        let root = std::env::temp_dir().join(format!(
+            "sonicfast-server-home-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut settings = crate::settings::Settings::default();
+        settings.mixes.size = 120;
+        settings.mixes.genres = vec![
+            GenreMix::new("Metal", &["metal", "djent"]),
+            GenreMix::new("Wordless", &[]),
+        ];
+        let mut app = App::new(
+            &crate::backend::Waker::default(),
+            crate::paths::AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            settings,
+            crate::app::AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.subsonic = true;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        crate::theme::install(&ctx);
+        render(&mut app, &ctx, vec![]);
+        let labels = render(&mut app, &ctx, vec![]);
+        let node = |name: &str| {
+            labels
+                .iter()
+                .find(|(_, label)| label == name)
+                .unwrap_or_else(|| panic!("no {name} in {labels:?}"))
+                .0
+        };
+        assert!(
+            !labels.iter().any(|(_, l)| l == "Wordless"),
+            "a mix without genre words would play everything"
+        );
+        let played = |actions: &[Action]| {
+            actions.iter().find_map(|action| match action {
+                Action::PlayContext { uri, .. } => Spec::parse(uri),
+                _ => None,
+            })
+        };
+
+        render(&mut app, &ctx, click(node("Metal")));
+        assert_eq!(
+            played(&app.actions),
+            Some(Spec::genre(
+                &GenreMix::new("Metal", &["metal", "djent"]),
+                120
+            ))
+        );
+        render(&mut app, &ctx, click(node("Random mix")));
+        assert_eq!(played(&app.actions), Some(Spec::random(120)));
+        render(&mut app, &ctx, click(node("Edit mixes")));
+        assert!(
+            app.actions
+                .iter()
+                .any(|a| matches!(a, Action::Open(Page::Settings)))
+        );
+        app.backend.shutdown();
+    }
 
     fn show(id: &str) -> Show {
         Show {

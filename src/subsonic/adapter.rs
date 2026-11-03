@@ -254,6 +254,7 @@ pub fn neutral_track(t: &v::Track) -> Result<l::Track, l::Error> {
         file_path: t.original_file.as_ref().and_then(|f| f.path.clone()),
         file_size: t.original_file.as_ref().and_then(|f| f.size),
         play_count: None,
+        genres: Vec::new(),
     })
 }
 
@@ -317,6 +318,7 @@ mod tests {
             file_path: None,
             file_size: None,
             play_count: None,
+            genres: Vec::new(),
         };
         for (suffix, mime, expected) in [
             (Some("mp3"), None, true),

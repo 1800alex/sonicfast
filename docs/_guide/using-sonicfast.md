@@ -4,6 +4,20 @@ description: Playback, playlists, hearts, ratings, lyrics and downloads.
 nav_order: 5
 ---
 
+## Home
+
+**Random mix** plays a few hundred random songs from your library. The genre
+buttons beside it (Metal, Rock, Rap…) do the same for every genre with one of
+the button's words as a whole word, ignoring case and punctuation: `metal` picks
+Heavy Metal but not Metalcore, and `hip hop` picks Hip-Hop. A word starting with
+`-` leaves genres out, so Rock's `-metal` skips Alternative Metal. Choose
+**Edit mixes**, or Settings › Home mixes, to change the mix size, rename or
+remove buttons, add your own, or restore the defaults.
+
+Below the mixes, Home shows songs recently played on this computer, new songs
+and albums recently added to the server, and your playlists. Playing a song
+there queues the whole row, starting with that song.
+
 ## Browse and search
 
 Use the library sidebar for artists, albums, Liked Songs and server playlists.

@@ -1159,6 +1159,7 @@ mod tests {
             file_path: Some("Artist/Album/original.flac".into()),
             file_size: Some(size),
             play_count: None,
+            genres: Vec::new(),
         }
     }
     async fn manager(root: PathBuf, client: Arc<Client>) -> Manager {

@@ -1,6 +1,7 @@
 //! Sonicfast's native OpenSubsonic backend and compatibility boundary.
 pub mod adapter;
 pub mod downloads;
+pub mod mixes;
 mod playlists;
 pub mod profile;
 mod scrobbling;

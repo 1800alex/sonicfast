@@ -12,6 +12,7 @@ use crate::theme::{self, Icon, Palette};
 use super::widgets;
 
 pub(crate) mod casting;
+mod mixes;
 mod server;
 pub(crate) mod snapcast;
 
@@ -236,6 +237,11 @@ fn setting_slider<N: egui::emath::Numeric>(
 
 /// Forget the search text, so a flow that lands on a specific row (like
 /// the Personal App setup) always finds that row visible and focusable.
+/// Opens Settings already filtered to `text`, as Home's Edit mixes does.
+pub(crate) fn search_for(ctx: &egui::Context, text: &str) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new(SETTINGS_FILTER_ID), text.to_string()));
+}
+
 pub(crate) fn clear_search(ctx: &egui::Context) {
     ctx.data_mut(|data| data.remove::<String>(egui::Id::new(SETTINGS_FILTER_ID)));
 }
@@ -411,6 +417,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.subsonic {
         any_visible |= snapcast::show(app, ui, &needle);
         any_visible |= casting::show(app, ui, &needle);
+        any_visible |= mixes::show(app, ui, &needle);
     }
     let open_folder = gettext(locale, "Open folder");
 

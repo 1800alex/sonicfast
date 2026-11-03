@@ -31,6 +31,9 @@ signatures, and retain the independent encrypted receiver/negative Docker tests.
 ADR 014 adds an MPD output: MPD fetches the Cast-style media lease over the MPD
 protocol (`src/casting/mpd.rs`); Cast and MPD share the remote loop in
 `src/casting/player.rs`. `make casting-test` includes a real MPD.
+The OpenSubsonic Home (mixes, shelves, Settings › Home mixes) is described with
+evidence in `docs/design/home.md`; capture visible Home changes with
+`make home-capture` against the Navidrome fixture.
 Run `sonicfast` for OpenSubsonic; `sonicfast-legacy` is the retained Spotify/demo comparison binary.
 This intentional OpenSubsonic fork of Spotifast supersedes inherited Spotify-only policy.
 Application/crate/packaging branding is Sonicfast. Preserve upstream attribution, real

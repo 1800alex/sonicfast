@@ -79,6 +79,178 @@ pub struct HomeSettings {
     pub recommendations: HomeShelfSettings,
 }
 
+/// A Home genre mix: one button that plays random songs from every library
+/// genre containing any of `matches` (ignoring case, spaces and punctuation),
+/// so "metal" also picks "Heavy Metal" and "Metalcore".
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GenreMix {
+    pub name: String,
+    pub matches: Vec<String>,
+}
+
+impl GenreMix {
+    pub fn new(name: &str, matches: &[&str]) -> Self {
+        Self {
+            name: name.to_string(),
+            matches: matches.iter().map(|m| m.to_string()).collect(),
+        }
+    }
+}
+
+/// The OpenSubsonic Home's Random mix and genre mix buttons.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MixSettings {
+    /// How many songs a mix queues.
+    pub size: u16,
+    /// The genre mixes, in button order. Editable in Settings › Home mixes.
+    pub genres: Vec<GenreMix>,
+}
+
+impl MixSettings {
+    pub const MIN_SIZE: u16 = 25;
+    pub const MAX_SIZE: u16 = 1000;
+
+    /// The size a mix asks for, whatever a hand-edited file says.
+    pub fn clamped_size(&self) -> u16 {
+        self.size.clamp(Self::MIN_SIZE, Self::MAX_SIZE)
+    }
+
+    /// The genre mixes Home starts with. Words match whole genre words
+    /// ("metal" is Death Metal, not Metalcore), and a `-word` leaves its
+    /// genres out, so Rock does not play Alternative Metal.
+    pub fn default_genres() -> Vec<GenreMix> {
+        vec![
+            GenreMix::new(
+                "Metal",
+                &[
+                    "metal",
+                    "metalcore",
+                    "deathcore",
+                    "djent",
+                    "grindcore",
+                    "thrash",
+                    "doom",
+                ],
+            ),
+            GenreMix::new(
+                "Rock",
+                &[
+                    "rock",
+                    "grunge",
+                    "punk",
+                    "alternative",
+                    "indie",
+                    "emo",
+                    "screamo",
+                    "post hardcore",
+                    "-metal",
+                ],
+            ),
+            GenreMix::new("Rap", &["rap", "hip hop", "trap", "grime", "drill"]),
+            GenreMix::new("Pop", &["pop", "dance", "-punk", "-metal"]),
+            GenreMix::new(
+                "Electronic",
+                &[
+                    "electronic",
+                    "electronica",
+                    "edm",
+                    "house",
+                    "techno",
+                    "trance",
+                    "dubstep",
+                    "drum and bass",
+                    "dnb",
+                    "synthwave",
+                    "ambient",
+                ],
+            ),
+            GenreMix::new(
+                "R&B",
+                &["r&b", "rnb", "rhythm and blues", "soul", "funk", "-metal"],
+            ),
+            GenreMix::new("Country", &["country", "bluegrass", "americana"]),
+            GenreMix::new("Jazz & Blues", &["jazz", "blues", "swing", "bebop"]),
+            GenreMix::new(
+                "Classical",
+                &[
+                    "classical",
+                    "baroque",
+                    "orchestral",
+                    "opera",
+                    "symphonic",
+                    "symphony",
+                    "-pop",
+                    "-metal",
+                ],
+            ),
+            GenreMix::new("Folk", &["folk", "acoustic", "singer songwriter"]),
+            GenreMix::new("Reggae", &["reggae", "ska", "dancehall", "dub"]),
+        ]
+    }
+
+    /// The first defaults (0.16 development builds), written for
+    /// substring matching. A file that still holds them unchanged gets
+    /// [`default_genres`](Self::default_genres) instead.
+    fn first_genres() -> Vec<GenreMix> {
+        vec![
+            GenreMix::new(
+                "Metal",
+                &["metal", "djent", "grindcore", "deathcore", "thrash", "doom"],
+            ),
+            GenreMix::new(
+                "Rock",
+                &["rock", "grunge", "punk", "alternative", "indie", "emo"],
+            ),
+            GenreMix::new("Rap", &["rap", "hip hop", "trap", "grime", "drill"]),
+            GenreMix::new("Pop", &["pop", "dance"]),
+            GenreMix::new(
+                "Electronic",
+                &[
+                    "electronic",
+                    "electronica",
+                    "edm",
+                    "house",
+                    "techno",
+                    "trance",
+                    "dubstep",
+                    "drum and bass",
+                    "dnb",
+                    "synthwave",
+                    "ambient",
+                ],
+            ),
+            GenreMix::new("R&B", &["r&b", "rnb", "rhythm and blues", "soul", "funk"]),
+            GenreMix::new("Country", &["country", "bluegrass", "americana"]),
+            GenreMix::new("Jazz & Blues", &["jazz", "blues", "swing", "bebop"]),
+            GenreMix::new(
+                "Classical",
+                &["classical", "baroque", "orchestral", "opera", "symphon"],
+            ),
+            GenreMix::new("Folk", &["folk", "acoustic", "singer songwriter"]),
+            GenreMix::new("Reggae", &["reggae", "ska", "dancehall", "dub"]),
+        ]
+    }
+
+    /// Replaces untouched first defaults with the current ones; mixes
+    /// someone edited are kept as they are.
+    pub fn upgrade_defaults(&mut self) {
+        if self.genres == Self::first_genres() {
+            self.genres = Self::default_genres();
+        }
+    }
+}
+
+impl Default for MixSettings {
+    fn default() -> Self {
+        Self {
+            size: 300,
+            genres: Self::default_genres(),
+        }
+    }
+}
+
 /// What moves behind the player bar's controls.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -297,6 +469,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "fastframe_theme::Pair::is_default")]
     pub theme_pair: crate::theme::ThemePair,
     pub home: HomeSettings,
+    /// OpenSubsonic Home mixes: Random mix size and the genre mix buttons.
+    pub mixes: MixSettings,
     /// Tint the interface with the colour of the playing album's art.
     pub accent_from_art: bool,
     /// A spectrum or waveform of the playing song behind the player bar.
@@ -488,6 +662,7 @@ impl Default for Settings {
             system_theme_cache: None,
             theme_pair: crate::theme::ThemePair::default(),
             home: HomeSettings::default(),
+            mixes: MixSettings::default(),
             accent_from_art: true,
             player_bar_vis: PlayerBarVis::Off,
             player_bar_vis_click: true,
@@ -663,6 +838,7 @@ impl Settings {
                 });
                 settings.migrate_proxy(text);
                 settings.forget_unusable_screen_rate();
+                settings.mixes.upgrade_defaults();
                 settings.proxy_password_legacy = !settings.proxy_password.is_empty();
                 settings
             }
@@ -989,7 +1165,7 @@ impl ManualProxy {
 
 #[cfg(test)]
 mod tests {
-    use super::Settings;
+    use super::{GenreMix, MixSettings, Settings};
 
     #[test]
     fn new_profiles_follow_the_system_and_saved_choices_are_preserved() {
@@ -1218,6 +1394,65 @@ mod tests {
         );
         assert_eq!(recovered.cached_palette(false), Some(Palette::light()));
         assert_eq!(recovered.audio_cache_mb, 777);
+    }
+
+    #[test]
+    fn home_mixes_default_for_old_files_and_keep_custom_genres() {
+        let old: Settings = serde_json::from_str(r#"{"volume":1}"#).unwrap();
+        assert_eq!(old.mixes, MixSettings::default());
+        let metal = old.mixes.genres.iter().find(|g| g.name == "Metal").unwrap();
+        assert!(metal.matches.len() > 1, "a preset matches several genres");
+
+        let custom: Settings = serde_json::from_str(
+            r#"{"mixes":{"size":120,"genres":[{"name":"Mine","matches":["shoegaze","dream pop"]}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(custom.mixes.size, 120);
+        assert_eq!(
+            custom.mixes.genres,
+            vec![GenreMix::new("Mine", &["shoegaze", "dream pop"])]
+        );
+        let restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
+        assert_eq!(restored.mixes, custom.mixes);
+
+        // A file without a size keeps its genres and gets the default size.
+        let sized: Settings = serde_json::from_str(r#"{"mixes":{"genres":[]}}"#).unwrap();
+        assert_eq!(sized.mixes.size, 300);
+        assert!(
+            sized.mixes.genres.is_empty(),
+            "removing every preset sticks"
+        );
+    }
+
+    #[test]
+    fn untouched_first_mix_defaults_upgrade_and_edited_ones_stay() {
+        let mut first = MixSettings {
+            genres: MixSettings::first_genres(),
+            ..Default::default()
+        };
+        first.upgrade_defaults();
+        assert_eq!(first.genres, MixSettings::default_genres());
+
+        let mut edited = MixSettings {
+            genres: MixSettings::first_genres(),
+            ..Default::default()
+        };
+        edited.genres[0].matches.push("sludge".into());
+        let before = edited.clone();
+        edited.upgrade_defaults();
+        assert_eq!(edited, before);
+    }
+
+    #[test]
+    fn mix_sizes_are_clamped_to_what_a_queue_takes() {
+        for (size, want) in [(0, 25), (24, 25), (300, 300), (5000, 1000)] {
+            let mixes = MixSettings {
+                size,
+                ..Default::default()
+            };
+            assert_eq!(mixes.clamped_size(), want);
+        }
     }
 
     #[test]

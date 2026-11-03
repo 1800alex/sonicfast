@@ -62,6 +62,17 @@ async fn resolve(
     client: &Client,
     spec: &LoadSpec,
 ) -> Result<(Vec<Option<l::Track>>, Option<l::MediaId>), String> {
+    if spec.uris.is_empty()
+        && let Some(mix) = spec
+            .context_uri
+            .as_deref()
+            .and_then(super::mixes::Spec::parse)
+    {
+        use rand::SeedableRng;
+        let mut rng = rand::rngs::StdRng::from_rng(&mut rand::rng());
+        let tracks = super::mixes::tracks(client, &mix, &mut rng).await?;
+        return Ok((tracks.into_iter().map(Some).collect(), None));
+    }
     let source = spec
         .context_uri
         .as_deref()
@@ -1758,6 +1769,10 @@ async fn read(client: &Client, request: A) -> Vec<E> {
                 .map(|p| p.items.iter().map(m::album).collect())
                 .map_err(m::error),
         },
+        A::NewReleaseTracks { albums, generation } => R::NewReleaseTracks {
+            generation,
+            result: new_release_tracks(client, &albums).await,
+        },
         A::TopArtists { generation } => R::TopArtists {
             generation,
             result: Ok(vec![]),
@@ -1808,6 +1823,33 @@ async fn read(client: &Client, request: A) -> Vec<E> {
     };
     events.push(E::Api(Box::new(response)));
     events
+}
+
+/// How many of the newest albums the New songs shelf and page read.
+const NEW_RELEASE_ALBUMS: usize = 20;
+
+/// The songs of the newest albums, newest album first, read together.
+async fn new_release_tracks(
+    client: &Client,
+    albums: &[crate::api::models::Album],
+) -> Result<Vec<v::Track>, crate::api::ApiError> {
+    let mut reads = JoinSet::new();
+    for (at, album) in albums.iter().take(NEW_RELEASE_ALBUMS).enumerate() {
+        let id = m::id(&album.id).map_err(m::error)?;
+        let client = client.clone();
+        reads.spawn(async move { (at, client.album(&id).await) });
+    }
+    let mut found = Vec::new();
+    while let Some(read) = reads.join_next().await {
+        let (at, album) =
+            read.map_err(|_| crate::api::ApiError::Network("Album read stopped".into()))?;
+        found.push((at, album.map_err(m::error)?));
+    }
+    found.sort_by_key(|(at, _)| *at);
+    Ok(found
+        .iter()
+        .flat_map(|(_, album)| album.tracks.iter().map(m::track))
+        .collect())
 }
 
 fn unix_ms() -> u64 {
@@ -1872,6 +1914,90 @@ fn matching_playlists(items: &[l::Playlist], query: &str) -> v::Page<v::Playlist
 mod tests {
     use super::*;
     use crate::subsonic::test_server::{Reply, Server};
+
+    fn album_reply(id: &str, songs: &[&str]) -> Reply {
+        Reply::json(serde_json::json!({
+            "status": "ok",
+            "album": {
+                "id": id, "name": id,
+                "song": songs.iter().map(|s| serde_json::json!({"id": s, "title": s, "suffix": "mp3"})).collect::<Vec<_>>()
+            }
+        }))
+    }
+
+    #[tokio::test]
+    async fn new_release_tracks_are_the_newest_albums_songs_in_album_order() {
+        let server =
+            Server::start(
+                |r| match (r.path.as_str(), r.params.get("id").map(String::as_str)) {
+                    ("/rest/getAlbum.view", Some("new")) => album_reply("new", &["n1", "n2"]),
+                    ("/rest/getAlbum.view", Some("older")) => album_reply("older", &["o1"]),
+                    _ => panic!("unexpected fixture endpoint"),
+                },
+            )
+            .await;
+        let client = server.client();
+        let album = |item: &str| {
+            m::album(&l::Album {
+                id: l::MediaId::new(
+                    l::ServerId::new("fixture").unwrap(),
+                    l::MediaKind::Album,
+                    item,
+                )
+                .unwrap(),
+                title: item.into(),
+                artists: vec![],
+                artwork: None,
+                duration_ms: None,
+                track_count: None,
+                year: None,
+                favorite: false,
+            })
+        };
+        let events = read(
+            &client,
+            A::NewReleaseTracks {
+                albums: vec![album("new"), album("older")],
+                generation: 9,
+            },
+        )
+        .await;
+        let Some(E::Api(response)) = events.into_iter().next() else {
+            panic!("no answer");
+        };
+        let R::NewReleaseTracks { generation, result } = *response else {
+            panic!("wrong answer");
+        };
+        assert_eq!(generation, 9);
+        let names: Vec<String> = result.unwrap().into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["n1", "n2", "o1"]);
+    }
+
+    #[tokio::test]
+    async fn a_mix_context_queues_random_songs_without_reading_each_song() {
+        let server = Server::start(|r| match r.path.as_str() {
+            "/rest/getRandomSongs.view" => Reply::json(serde_json::json!({
+                "status": "ok",
+                "randomSongs": {"song": [
+                    {"id": "a", "title": "a", "suffix": "mp3"},
+                    {"id": "b", "title": "b", "suffix": "mp3"}
+                ]}
+            })),
+            _ => panic!("unexpected fixture endpoint"),
+        })
+        .await;
+        let spec = LoadSpec {
+            context_uri: Some(super::super::mixes::Spec::random(2).uri()),
+            play: true,
+            ..Default::default()
+        };
+        let (tracks, source) = resolve(&server.client(), &spec).await.unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert!(tracks.iter().all(Option::is_some));
+        assert_eq!(source, None, "a mix is not a server item");
+        assert_eq!(server.count("/rest/getRandomSongs.view"), 1);
+        assert_eq!(server.count("/rest/getSong.view"), 0);
+    }
 
     #[tokio::test]
     async fn top_search_includes_playlists_and_keeps_them_when_catalogue_fails() {
