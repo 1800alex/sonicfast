@@ -3406,6 +3406,8 @@ dependencies = [
 [[package]]
 name = "libresonic"
 version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c132fb04aa7b5a1bd9a4f90136c3d47c715b0ba922c8eaf33db85823e084f974"
 dependencies = [
  "libresonic-core",
  "libresonic-opensubsonic",
@@ -3415,6 +3417,8 @@ dependencies = [
 [[package]]
 name = "libresonic-core"
 version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf92ca631b9f02ee420ac4da9688bd74c3282451fd7efe1b3178238b512d7506"
 dependencies = [
  "serde",
 ]
@@ -3422,6 +3426,8 @@ dependencies = [
 [[package]]
 name = "libresonic-opensubsonic"
 version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0baa246b89e2f9c7b08c7cbbdcee34ae1384e031ccd8ed984f24dfd91d3bfc67"
 dependencies = [
  "bytes",
  "libresonic-core",
@@ -3437,6 +3443,8 @@ dependencies = [
 [[package]]
 name = "libresonic-playback"
 version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "240a7337d1ed7305c122026f3ee7a76b1ef12609f9c51386104d11c0d4990b77"
 dependencies = [
  "libresonic-core",
  "rand 0.9.5",

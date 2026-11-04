@@ -296,10 +296,6 @@ debug = 0
 opt-level = 0
 
 [patch.crates-io]
-# TEMPORARY: libresonic 0.3.0 (genre tags on tracks for Home genre mixes) is not
-# on crates.io yet. Publish it (or push it and use a 1800alex/libresonic git rev),
-# then delete this line; `make policy` rejects it until then.
-libresonic = { path = "../libresonic" }
 # crmne/egui apps-0.36.2, shared with ZapFast, RekordFlash and TonePush: egui
 # 0.36.2 with right-to-left runs shaped in their bidi direction and digits
 # shaped left to right in text without right-to-left letters
