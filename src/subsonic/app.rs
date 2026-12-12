@@ -1,6 +1,14 @@
 use super::*;
 use crate::subsonic::{Event as S, QueueAction, Request};
 impl App {
+    fn playlist_changed(&mut self, id: String) {
+        self.load_playlists();
+        if self.playlist_pages.contains_key(&id) {
+            self.load_playlist_items_at(&id, 0);
+            let generation = self.playlist_pages[&id].generation;
+            self.backend.api(ApiRequest::Playlist { id, generation });
+        }
+    }
     pub(crate) fn flush_audio_settings(&mut self, ctx: &egui::Context, now: std::time::Instant) {
         let delay = std::time::Duration::from_millis(500);
         if let Some((settings, at)) = &self.casting_draft
@@ -276,12 +284,21 @@ impl App {
                     Err(error) => self.toast_error(format!("Couldn't save song rating: {error}")),
                 }
             }
-            S::PlaylistChanged(id) => {
-                self.load_playlists();
-                if self.playlist_pages.contains_key(&id) {
-                    self.load_playlist_items_at(&id, 0);
-                    let generation = self.playlist_pages[&id].generation;
-                    self.backend.api(ApiRequest::Playlist { id, generation });
+            S::PlaylistChanged(id) => self.playlist_changed(id),
+            S::ContextOutOfDate { uri, missing } => {
+                let playlist = crate::util::uri_kind(&uri) == Some("playlist");
+                let what = if playlist { "playlist" } else { "list" };
+                if missing {
+                    self.toast_error(format!(
+                        "That song is no longer in this {what} on the server; showing the latest version"
+                    ));
+                } else {
+                    self.toast(format!(
+                        "This {what} changed on the server; showing the latest version"
+                    ));
+                }
+                if playlist && let Some(id) = crate::util::uri_id(&uri) {
+                    self.playlist_changed(id.to_owned());
                 }
             }
             S::Profiles(profiles) => {

@@ -58,6 +58,50 @@ fn emit(tx: &std::sync::mpsc::Sender<E>, wake: &b::Waker, event: E) {
 fn playable(t: &l::Track) -> bool {
     m::playable(t)
 }
+/// Where a freshly fetched context starts playing.
+#[derive(Debug, PartialEq)]
+enum Start {
+    /// The requested row, as the view showed it.
+    At(usize),
+    /// The requested song sits at another row on the server now: the view
+    /// was out of date.
+    Moved(usize),
+    /// The requested song is no longer in the context on the server.
+    Missing,
+}
+fn start_index(tracks: &[Option<l::Track>], spec: &LoadSpec) -> Start {
+    let index = spec.offset_index.map(|i| i as usize);
+    // A row's song wins over its index: the context was fetched again from
+    // the server and may no longer match the rows the user clicked.
+    let wanted = spec.offset_uri.as_deref().and_then(|u| m::id(u).ok());
+    let holds = |at: usize| {
+        tracks
+            .get(at)
+            .and_then(Option::as_ref)
+            .is_some_and(|t| wanted.as_ref() == Some(&t.id))
+    };
+    match (index, &wanted) {
+        (Some(at), Some(_)) if holds(at) => Start::At(at),
+        (index, Some(_)) => {
+            let near = index.unwrap_or(0);
+            match (0..tracks.len())
+                .filter(|&at| holds(at))
+                .min_by_key(|&at| at.abs_diff(near))
+            {
+                Some(at) if index.is_some() => Start::Moved(at),
+                Some(at) => Start::At(at),
+                None => Start::Missing,
+            }
+        }
+        (Some(at), None) => Start::At(at),
+        (None, None) => Start::At(
+            tracks
+                .iter()
+                .position(|t| t.as_ref().is_some_and(playable))
+                .unwrap_or(0),
+        ),
+    }
+}
 async fn resolve(
     client: &Client,
     spec: &LoadSpec,
@@ -1069,17 +1113,24 @@ pub async fn run(
                                 continue;
                             }
                         };
-                        let at = spec
-                            .offset_index
-                            .map(|i| i as usize)
-                            .or_else(|| {
-                                spec.offset_uri.as_ref().and_then(|u| {
-                                    tracks
-                                        .iter()
-                                        .position(|t| t.as_ref().is_some_and(|t| m::id(u).ok().as_ref() == Some(&t.id)))
-                                })
+                        let stale = |missing| {
+                            E::Subsonic(super::Event::ContextOutOfDate {
+                                uri: spec.context_uri.clone().unwrap_or_default(),
+                                missing,
                             })
-                            .unwrap_or_else(|| tracks.iter().position(|t| t.as_ref().is_some_and(playable)).unwrap_or(0));
+                        };
+                        let at = match start_index(&tracks, &spec) {
+                            Start::At(at) => at,
+                            Start::Moved(at) => {
+                                emit(&tx, &wake, stale(false));
+                                at
+                            }
+                            Start::Missing => {
+                                play_intent = false;
+                                emit(&tx, &wake, stale(true));
+                                continue;
+                            }
+                        };
                         if tracks.get(at).and_then(Option::as_ref).is_none_or(|t| !playable(t)) {
                             play_intent = false;
                             emit(
@@ -1914,6 +1965,88 @@ fn matching_playlists(items: &[l::Playlist], query: &str) -> v::Page<v::Playlist
 mod tests {
     use super::*;
     use crate::subsonic::test_server::{Reply, Server};
+
+    fn song(item: &str) -> Option<l::Track> {
+        Some(l::Track {
+            id: l::MediaId::new(
+                l::ServerId::new("fixture").unwrap(),
+                l::MediaKind::Track,
+                item,
+            )
+            .unwrap(),
+            title: item.into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            track_number: None,
+            disc_number: None,
+            content_type: None,
+            suffix: Some("mp3".into()),
+            artwork: None,
+            favorite: false,
+            rating: None,
+            file_path: None,
+            file_size: None,
+            play_count: None,
+            genres: vec![],
+        })
+    }
+    fn clicked(item: &str, row: u32) -> LoadSpec {
+        LoadSpec {
+            offset_uri: Some(m::uri(&song(item).unwrap().id)),
+            offset_index: Some(row),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn clicked_row_plays_when_the_server_playlist_is_unchanged() {
+        let server = [song("a"), song("b"), song("c")];
+        assert_eq!(start_index(&server, &clicked("b", 1)), Start::At(1));
+    }
+
+    #[test]
+    fn clicked_song_is_found_when_the_server_playlist_moved_it() {
+        // The nightly update added "new" at the top; the view still shows b at row 1.
+        let server = [song("new"), song("a"), song("b"), song("c")];
+        assert_eq!(start_index(&server, &clicked("b", 1)), Start::Moved(2));
+    }
+
+    #[test]
+    fn duplicate_song_picks_the_occurrence_nearest_the_clicked_row() {
+        let server = [
+            song("x"),
+            song("b"),
+            song("y"),
+            song("z"),
+            song("w"),
+            song("b"),
+        ];
+        assert_eq!(start_index(&server, &clicked("b", 4)), Start::Moved(5));
+        assert_eq!(start_index(&server, &clicked("b", 2)), Start::Moved(1));
+    }
+
+    #[test]
+    fn clicked_song_removed_on_the_server_is_reported_not_replaced() {
+        let server = [song("a"), song("c")];
+        assert_eq!(start_index(&server, &clicked("b", 1)), Start::Missing);
+    }
+
+    #[test]
+    fn index_or_uri_alone_and_neither_still_resolve() {
+        let server = [None, song("a"), song("b")];
+        let index_only = LoadSpec {
+            offset_index: Some(2),
+            ..Default::default()
+        };
+        assert_eq!(start_index(&server, &index_only), Start::At(2));
+        let uri_only = LoadSpec {
+            offset_index: None,
+            ..clicked("b", 0)
+        };
+        assert_eq!(start_index(&server, &uri_only), Start::At(2));
+        assert_eq!(start_index(&server, &LoadSpec::default()), Start::At(1));
+    }
 
     fn album_reply(id: &str, songs: &[&str]) -> Reply {
         Reply::json(serde_json::json!({

@@ -24,6 +24,13 @@ retain the 2,000-song bound. Reading complete lists/details is subject to the
 existing 4 MiB JSON response cap. Metadata HTTP errors identify the endpoint and
 limit. There is no whole-song download or new audio device implementation.
 
+Playing a row reads the context from the server again, so the view can be older
+than what plays (for example a smart playlist rebuilt nightly). The clicked
+song's ID takes precedence over its row index (`start_index` in
+`src/subsonic/worker.rs`). If the song moved, the occurrence nearest the clicked
+row plays and an info toast reports the change. If it is gone, nothing plays and
+an error toast reports it. In both cases an open playlist page is read again.
+
 Mutations are serialized and never automatically retried. Rows update
 optimistically; success/failure triggers authoritative reconciliation. Selected
 duplicate occurrences are removed by position and verified identity. A stale

@@ -13546,6 +13546,43 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Playing a row from a playlist that changed on the server (a nightly
+    /// smart playlist) says so and refreshes the open page instead of
+    /// silently playing whatever song now sits at that row.
+    #[test]
+    fn out_of_date_playlist_row_is_reported_and_the_page_refreshed() {
+        let mut app = headless_app();
+        app.playlist_pages
+            .insert("pl".into(), PlaylistPage::default());
+        let before = app.playlist_pages["pl"].generation;
+        app.subsonic_event(crate::subsonic::Event::ContextOutOfDate {
+            uri: "sonicfast:playlist:pl".into(),
+            missing: true,
+        });
+        let toast = app.toasts.last().unwrap();
+        assert_eq!(toast.kind, ToastKind::Error);
+        assert!(
+            toast.message.contains("no longer in this playlist"),
+            "{}",
+            toast.message
+        );
+        assert_ne!(app.playlist_pages["pl"].generation, before);
+        assert!(app.playlist_pages["pl"].items.loading);
+
+        app.subsonic_event(crate::subsonic::Event::ContextOutOfDate {
+            uri: "sonicfast:playlist:pl".into(),
+            missing: false,
+        });
+        let toast = app.toasts.last().unwrap();
+        assert_eq!(toast.kind, ToastKind::Info);
+        assert!(
+            toast.message.contains("playlist changed"),
+            "{}",
+            toast.message
+        );
+        app.backend.shutdown();
+    }
+
     #[test]
     fn a_cast_receiver_is_checked_first_and_a_pasted_fingerprint_is_remembered() {
         use crate::casting::{CheckStage, Kind, Settings as Output, Trust};

@@ -97,6 +97,13 @@ pub enum Event {
     },
     Notice(String),
     PlaylistChanged(String),
+    /// A clicked row's context changed on the server since the view was
+    /// read: its song moved (`missing: false`, it plays from its new row)
+    /// or is gone (`missing: true`, nothing plays).
+    ContextOutOfDate {
+        uri: String,
+        missing: bool,
+    },
     SongRated {
         uri: String,
         rating: u8,
