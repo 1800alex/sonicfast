@@ -23,6 +23,9 @@
   <url type="homepage">https://1800alex.github.io/sonicfast/</url>
   <url type="bugtracker">https://github.com/1800alex/sonicfast/issues</url>
   <releases>
+    <release version="0.17.2" date="2026-12-12">
+      <description><p>Playing a song from a playlist that changed on the server now plays the song you clicked, or says it is gone, and shows the playlist's latest version.</p></description>
+    </release>
     <release version="0.17.1" date="2026-11-03">
       <description><p>A Home page for your music server: Random mix and genre mix buttons, recently played songs, new songs and albums, and your playlists.</p></description>
     </release>
